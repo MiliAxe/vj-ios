@@ -7,6 +7,15 @@ on:
     branches: ["main", "master"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-and-ipa"
+  cancel-in-progress: false
+
 jobs:
   build-ios:
     name: Build & Package Unsigned IPA
@@ -59,3 +68,148 @@ jobs:
           name: vj-ios-unsigned-ipa
           path: build/vj-unsigned.ipa
           retention-days: 30
+
+      - name: Publish latest GitHub Release (IPA)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest"
+          IPA="build/vj-unsigned.ipa"
+          SHA_SHORT="${GITHUB_SHA::7}"
+          NOTES="Automated unsigned build from \`${SHA_SHORT}\` (run #${GITHUB_RUN_NUMBER})."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            gh release edit "$TAG" --title "vj iOS (latest)" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$IPA" --title "vj iOS (latest)" --notes "$NOTES" --latest
+          fi
+
+      - name: Generate AltSource (source.json) and Pages site
+        if: github.event_name != 'pull_request'
+        env:
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          mkdir -p pages
+          IPA_SIZE=$(stat -f%z build/vj-unsigned.ipa)
+          IPA_SHA256=$(shasum -a 256 build/vj-unsigned.ipa | awk '{print $1}')
+          NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          BASE_VERSION="0.2.0"
+          REPO_NAME="${REPO#*/}"
+          PAGES_URL="https://${OWNER}.github.io/${REPO_NAME}"
+          SOURCE_URL="${PAGES_URL}/source.json"
+          DOWNLOAD_URL="https://github.com/${REPO}/releases/download/latest/vj-unsigned.ipa"
+
+          cat > pages/source.json <<EOF
+          {
+            "name": "vj iOS",
+            "subtitle": "Minimal, ultra-compressed video journaling companion",
+            "description": "Official sideload repository for vj-ios (AltStore, SideStore, ESign, Feather, FlareStore).",
+            "identifier": "com.miliaxe.vj.source",
+            "sourceURL": "${SOURCE_URL}",
+            "website": "https://github.com/${REPO}",
+            "tintColor": "#FACC47",
+            "apps": [
+              {
+                "name": "vj",
+                "bundleIdentifier": "com.miliaxe.vj",
+                "developerName": "${OWNER}",
+                "subtitle": "Ultra-compressed video journal",
+                "localizedDescription": "Native SwiftUI companion for vj-rs with Liquid Glass UI, live retro OSD camera capture, auto-import background encoding, streaming playback, Markdown notes, stats, and GPG unlock.",
+                "tintColor": "#FACC47",
+                "category": "lifestyle",
+                "versions": [
+                  {
+                    "version": "${BASE_VERSION}",
+                    "buildVersion": "${RUN_NUMBER}",
+                    "date": "${NOW_ISO}",
+                    "localizedDescription": "Automated build #${RUN_NUMBER} (${GITHUB_SHA::7}).",
+                    "downloadURL": "${DOWNLOAD_URL}",
+                    "size": ${IPA_SIZE},
+                    "sha256": "${IPA_SHA256}",
+                    "minOSVersion": "17.0"
+                  }
+                ],
+                "appPermissions": {
+                  "privacy": {
+                    "NSCameraUsageDescription": "Record video journal entries and scan pairing QR codes.",
+                    "NSMicrophoneUsageDescription": "Record audio with your video journal entries.",
+                    "NSPhotoLibraryUsageDescription": "Import existing videos into your journal inbox.",
+                    "NSLocalNetworkUsageDescription": "Connect to your local vj server."
+                  }
+                }
+              }
+            ],
+            "news": [
+              {
+                "title": "vj ${BASE_VERSION} (build ${RUN_NUMBER})",
+                "identifier": "vj-build-${RUN_NUMBER}",
+                "caption": "Latest unsigned IPA built automatically on Xcode 26.",
+                "date": "${NOW_ISO}",
+                "tintColor": "#FACC47",
+                "notify": false,
+                "appID": "com.miliaxe.vj"
+              }
+            ]
+          }
+          EOF
+
+          cat > pages/index.html <<EOF
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <title>vj iOS — Sideload Repository</title>
+            <style>
+              :root { --bg: #0b0d10; --card: rgba(255,255,255,0.06); --border: rgba(255,255,255,0.14); --text: #f5f7fa; --muted: #9aa3b2; --accent: #facc47; }
+              * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; }
+              body { background: radial-gradient(circle at top left, rgba(250,204,71,0.14), transparent 45%), var(--bg); color: var(--text); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+              .card { width: 100%; max-width: 480px; background: var(--card); border: 1px solid var(--border); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); border-radius: 24px; padding: 28px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
+              h1 { font-size: 1.9rem; letter-spacing: -0.02em; margin-bottom: 6px; }
+              .badge { display: inline-block; background: rgba(250,204,71,0.18); color: var(--accent); padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; margin-bottom: 14px; }
+              p { color: var(--muted); font-size: 0.94rem; line-height: 1.5; margin-bottom: 20px; }
+              .btn { display: block; width: 100%; text-align: center; text-decoration: none; padding: 13px 16px; border-radius: 14px; font-weight: 600; font-size: 0.95rem; margin-bottom: 10px; cursor: pointer; border: 1px solid var(--border); color: var(--text); background: rgba(255,255,255,0.08); transition: opacity .15s; }
+              .btn:hover { opacity: 0.88; }
+              .btn-primary { background: var(--accent); color: #111; border: none; }
+              code { display: block; background: rgba(0,0,0,0.4); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 0.78rem; word-break: break-all; color: #dbe2ee; margin-top: 14px; }
+              .meta { margin-top: 16px; font-size: 0.8rem; color: var(--muted); text-align: center; }
+            </style>
+          </head>
+          <body>
+            <main class="card">
+              <span class="badge">v${BASE_VERSION} • build ${RUN_NUMBER}</span>
+              <h1>vj for iOS</h1>
+              <p>Native SwiftUI companion for <strong>vj</strong>. Add this repo to SideStore, AltStore, ESign, Feather, or FlareStore to get automatic updates.</p>
+              <a class="btn btn-primary" href="sidestore://source?url=${SOURCE_URL}">Add to SideStore</a>
+              <a class="btn" href="altstore://source?url=${SOURCE_URL}">Add to AltStore</a>
+              <a class="btn" href="feather://source/${SOURCE_URL}">Add to Feather</a>
+              <a class="btn" href="${DOWNLOAD_URL}">Download Latest IPA</a>
+              <button class="btn" onclick="navigator.clipboard.writeText('${SOURCE_URL}').then(()=>{this.textContent='Copied source.json URL!'})">Copy source.json URL (ESign / FlareStore)</button>
+              <code>${SOURCE_URL}</code>
+              <div class="meta">Updated ${NOW_ISO} • SHA-256: ${IPA_SHA256:0:12}…</div>
+            </main>
+          </body>
+          </html>
+          EOF
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+
+  deploy-pages:
+    name: Deploy GitHub Pages
+    if: github.event_name != 'pull_request'
+    needs: build-ios
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

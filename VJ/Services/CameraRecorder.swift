@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import SwiftUI
 
-final class CameraRecorder: NSObject, ObservableObject {
+final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
     @Published var isRunning = false
     @Published var isRecording = false
     @Published var elapsedSeconds: Int = 0

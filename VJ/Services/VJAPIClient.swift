@@ -18,10 +18,10 @@ enum VJAPIError: LocalizedError {
     }
 }
 
-final class VJAPIClient {
-    var baseURL: String
-    var token: String
-    var gpgPassphrase: String
+final class VJAPIClient: Sendable {
+    let baseURL: String
+    let token: String
+    let gpgPassphrase: String
 
     private let session: URLSession
 

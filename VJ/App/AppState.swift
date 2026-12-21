@@ -28,6 +28,9 @@ final class AppState: ObservableObject {
     @Published var statsMonths: Int {
         didSet { UserDefaults.standard.set(statsMonths, forKey: "vj_stats_months") }
     }
+    @Published var appearanceMode: AppearanceMode {
+        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "vj_appearance_mode") }
+    }
 
     @Published var health: ServerHealth?
     @Published var profiles: [VJProfile] = []
@@ -60,6 +63,8 @@ final class AppState: ObservableObject {
         self.overlayStyle = RetroOverlayStyle(rawValue: styleRaw) ?? .vhsYellow
         let m = UserDefaults.standard.integer(forKey: "vj_stats_months")
         self.statsMonths = m > 0 ? m : 6
+        let appRaw = UserDefaults.standard.string(forKey: "vj_appearance_mode") ?? "system"
+        self.appearanceMode = AppearanceMode(rawValue: appRaw) ?? .system
 
         self.queueCancellable = uploadQueue.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -107,6 +112,10 @@ final class AppState: ObservableObject {
             self.profiles = try await p
             self.entries = try await e
             self.stats = try await s
+        } catch is CancellationError {
+            return
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            return
         } catch {
             self.isConnected = false
             self.lastError = error.localizedDescription

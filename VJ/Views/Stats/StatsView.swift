@@ -11,6 +11,16 @@ struct StatsView: View {
             if let stats = appState.stats {
                 ScrollView {
                     VStack(spacing: 16) {
+                        Picker("Range", selection: $appState.statsMonths) {
+                            Text("3 Months").tag(3)
+                            Text("6 Months").tag(6)
+                            Text("1 Year").tag(12)
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: appState.statsMonths) { _, _ in
+                            Task { await appState.refreshAll() }
+                        }
+
                         summaryGrid(stats)
                         activityChart(stats)
                         profileBreakdown(stats)
@@ -18,7 +28,9 @@ struct StatsView: View {
                     .padding()
                 }
                 .refreshable {
-                    await appState.refreshAll()
+                    await Task { @MainActor in
+                        await appState.refreshAll()
+                    }.value
                 }
             } else {
                 ContentUnavailableView(
@@ -29,20 +41,6 @@ struct StatsView: View {
             }
         }
         .navigationTitle("Stats")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Picker("Range", selection: $appState.statsMonths) {
-                    Text("3m").tag(3)
-                    Text("6m").tag(6)
-                    Text("1y").tag(12)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 140)
-                .onChange(of: appState.statsMonths) { _, _ in
-                    Task { await appState.refreshAll() }
-                }
-            }
-        }
     }
 
     private func summaryGrid(_ stats: VJStats) -> some View {

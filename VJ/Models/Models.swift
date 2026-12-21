@@ -180,3 +180,19 @@ enum CalendarDisplayMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String { self == .jalali ? "Jalali (Solar Hijri)" : "Gregorian" }
 }
+
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+}

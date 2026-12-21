@@ -71,7 +71,9 @@ struct TimelineView: View {
                     .padding(.vertical, 8)
                 }
                 .refreshable {
-                    await appState.refreshAll()
+                    await Task { @MainActor in
+                        await appState.refreshAll()
+                    }.value
                 }
             }
         }
@@ -142,7 +144,10 @@ struct TimelineView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .foregroundStyle(active ? .black : .primary)
-                .background(active ? GlassPalette.vhsYellow : Color.white.opacity(0.08), in: Capsule())
+                .background(
+                    active ? GlassPalette.vhsYellow : Color(.secondarySystemFill),
+                    in: Capsule()
+                )
         }
         .buttonStyle(.plain)
     }

@@ -59,6 +59,12 @@ struct SettingsView: View {
                 }
 
                 Section("Recording & Display") {
+                    Picker("Appearance", selection: $appState.appearanceMode) {
+                        ForEach(AppearanceMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+
                     Picker("Default Profile", selection: $appState.defaultProfile) {
                         ForEach(profileOptions, id: \.self) { name in
                             Text(name).tag(name)

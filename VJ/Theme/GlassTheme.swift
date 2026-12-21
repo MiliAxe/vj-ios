@@ -44,16 +44,9 @@ struct LiquidGlassCardModifier: ViewModifier {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(0.28), .white.opacity(0.05)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.75
-                    )
+                    .strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.75)
             }
-            .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
+            .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
     }
 }
 

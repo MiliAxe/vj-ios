@@ -235,8 +235,6 @@ struct RecordView: View {
             }
         }
     }
-
-    }
 }
 
 private struct UploadQueueSheet: View {

@@ -30,8 +30,18 @@ final class CameraRecorder: NSObject, ObservableObject {
         }
 
         Task {
-            let vOK = videoStatus == .authorized || await AVCaptureDevice.requestAccess(for: .video)
-            let aOK = audioStatus == .authorized || await AVCaptureDevice.requestAccess(for: .audio)
+            let vOK: Bool
+            if videoStatus == .authorized {
+                vOK = true
+            } else {
+                vOK = await AVCaptureDevice.requestAccess(for: .video)
+            }
+            let aOK: Bool
+            if audioStatus == .authorized {
+                aOK = true
+            } else {
+                aOK = await AVCaptureDevice.requestAccess(for: .audio)
+            }
             guard vOK && aOK else {
                 await MainActor.run { self.permissionDenied = true }
                 return

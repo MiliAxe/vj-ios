@@ -59,16 +59,18 @@ struct QRScannerView: UIViewControllerRepresentable {
             }
         }
 
-        func metadataOutput(
+        nonisolated func metadataOutput(
             _ output: AVCaptureMetadataOutput,
             didOutput metadataObjects: [AVMetadataObject],
             from connection: AVCaptureConnection
         ) {
-            guard !didEmit,
-                  let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+            guard let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
                   let value = obj.stringValue else { return }
-            didEmit = true
-            onCode?(value)
+            Task { @MainActor in
+                guard !self.didEmit else { return }
+                self.didEmit = true
+                self.onCode?(value)
+            }
         }
     }
 }

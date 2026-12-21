@@ -43,7 +43,7 @@ final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
         guard !isRecording else { return }
         landscapeLocked.toggle()
         if landscapeLocked {
-            currentVideoAngle = 0
+            currentVideoAngle = usingFrontCamera ? 180 : 0
         } else {
             updateRotationFromDevice()
         }
@@ -54,9 +54,11 @@ final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
         let angle: CGFloat
         switch UIDevice.current.orientation {
         case .landscapeLeft:
-            angle = 0
+            // Device rotated CCW (Dynamic Island on left)
+            angle = usingFrontCamera ? 180 : 0
         case .landscapeRight:
-            angle = 180
+            // Device rotated CW (Dynamic Island on right)
+            angle = usingFrontCamera ? 0 : 180
         case .portraitUpsideDown:
             angle = 270
         case .portrait:
@@ -135,7 +137,12 @@ final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
 
             self.session.commitConfiguration()
             self.session.startRunning()
-            DispatchQueue.main.async { self.isRunning = true }
+            DispatchQueue.main.async {
+                self.isRunning = true
+                if !self.landscapeLocked {
+                    self.updateRotationFromDevice()
+                }
+            }
         }
     }
 
@@ -165,6 +172,11 @@ final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
                 self.session.addInput(input)
             }
             self.session.commitConfiguration()
+            DispatchQueue.main.async {
+                if !self.landscapeLocked {
+                    self.updateRotationFromDevice()
+                }
+            }
         }
     }
 
@@ -230,25 +242,34 @@ extension CameraRecorder: AVCaptureFileOutputRecordingDelegate {
 struct CameraPreviewLayerView: UIViewRepresentable {
     let session: AVCaptureSession
     var videoAngle: CGFloat = 90
+    var isFrontCamera: Bool = true
 
     final class PreviewUIView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        var isFrontCamera: Bool = true
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            if let scene = window?.windowScene,
-               let connection = previewLayer.connection {
-                let angle: CGFloat
-                switch scene.interfaceOrientation {
-                case .landscapeRight: angle = 0
-                case .landscapeLeft: angle = 180
-                case .portraitUpsideDown: angle = 270
-                default: angle = 90
-                }
-                if connection.isVideoRotationAngleSupported(angle) {
-                    connection.videoRotationAngle = angle
-                }
+            syncOrientation()
+        }
+
+        func syncOrientation() {
+            guard let scene = window?.windowScene,
+                  let connection = previewLayer.connection else { return }
+            let angle: CGFloat
+            switch scene.interfaceOrientation {
+            case .landscapeRight:
+                angle = isFrontCamera ? 180 : 0
+            case .landscapeLeft:
+                angle = isFrontCamera ? 0 : 180
+            case .portraitUpsideDown:
+                angle = 270
+            default:
+                angle = 90
+            }
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
             }
         }
     }
@@ -258,14 +279,21 @@ struct CameraPreviewLayerView: UIViewRepresentable {
         v.backgroundColor = .black
         v.previewLayer.session = session
         v.previewLayer.videoGravity = .resizeAspectFill
+        v.isFrontCamera = isFrontCamera
         return v
     }
 
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
         uiView.previewLayer.session = session
-        if let connection = uiView.previewLayer.connection,
-           connection.isVideoRotationAngleSupported(videoAngle) {
-            connection.videoRotationAngle = videoAngle
+        uiView.isFrontCamera = isFrontCamera
+        if let connection = uiView.previewLayer.connection {
+            // Only override with manual angle when in portrait interface;
+            // in landscape interface let the scene orientation drive the preview so it stays upright.
+            if let scene = uiView.window?.windowScene, scene.interfaceOrientation.isLandscape {
+                uiView.syncOrientation()
+            } else if connection.isVideoRotationAngleSupported(videoAngle) {
+                connection.videoRotationAngle = videoAngle
+            }
         }
     }
 }

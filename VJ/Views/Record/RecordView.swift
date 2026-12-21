@@ -25,8 +25,12 @@ struct RecordView: View {
                     description: Text("Allow camera and microphone access in iOS Settings to record entries.")
                 )
             } else {
-                CameraPreviewLayerView(session: recorder.session, videoAngle: recorder.currentVideoAngle)
-                    .ignoresSafeArea()
+                CameraPreviewLayerView(
+                    session: recorder.session,
+                    videoAngle: recorder.currentVideoAngle,
+                    isFrontCamera: recorder.usingFrontCamera
+                )
+                .ignoresSafeArea()
             }
 
             if appState.retroOverlayEnabled {

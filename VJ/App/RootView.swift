@@ -28,13 +28,16 @@ enum VJTab: String, CaseIterable, Identifiable {
 }
 
 struct RootView: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var appState: AppState
     @State private var selectedTab: VJTab = .timeline
     @State private var selectedEntry: VJEntry?
 
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
     var body: some View {
-        if horizontalSizeClass == .regular {
+        if isPad {
             iPadLayout
         } else {
             iPhoneLayout
@@ -81,26 +84,21 @@ struct RootView: View {
                     .tag(tab)
             }
             .navigationTitle("vj")
-        } content: {
+        } detail: {
             switch selectedTab {
             case .timeline:
-                TimelineView(selectedEntry: $selectedEntry)
+                NavigationStack {
+                    TimelineView(selectedEntry: $selectedEntry)
+                        .navigationDestination(item: $selectedEntry) { entry in
+                            EntryDetailView(entry: entry)
+                        }
+                }
             case .record:
                 RecordView()
             case .stats:
-                StatsView()
+                NavigationStack { StatsView() }
             case .settings:
-                SettingsView()
-            }
-        } detail: {
-            if selectedTab == .timeline, let entry = selectedEntry {
-                EntryDetailView(entry: entry)
-            } else {
-                ContentUnavailableView(
-                    "Select an Entry",
-                    systemImage: "film.stack",
-                    description: Text("Pick a video journal entry from the timeline to watch, read, or edit notes.")
-                )
+                NavigationStack { SettingsView() }
             }
         }
     }

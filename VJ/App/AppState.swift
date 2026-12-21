@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -37,6 +38,7 @@ final class AppState: ObservableObject {
     @Published var lastError: String?
 
     let uploadQueue = UploadQueue()
+    private var queueCancellable: AnyCancellable?
 
     var apiClient: VJAPIClient {
         VJAPIClient(baseURL: serverURL, token: apiToken, gpgPassphrase: gpgPassphrase)
@@ -58,6 +60,10 @@ final class AppState: ObservableObject {
         self.overlayStyle = RetroOverlayStyle(rawValue: styleRaw) ?? .vhsYellow
         let m = UserDefaults.standard.integer(forKey: "vj_stats_months")
         self.statsMonths = m > 0 ? m : 6
+
+        self.queueCancellable = uploadQueue.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     func applyPairingPayload(_ payload: String) -> Bool {

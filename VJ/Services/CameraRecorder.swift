@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import SwiftUI
+import UIKit
 
 final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
     @Published var isRunning = false
@@ -10,14 +11,70 @@ final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
     @Published var audioLevel: Float = 0.0
     @Published var lastRecordedURL: URL?
     @Published var permissionDenied = false
+    @Published var currentVideoAngle: CGFloat = 90
+    @Published var landscapeLocked = false
 
     let session = AVCaptureSession()
     private let movieOutput = AVCaptureMovieFileOutput()
     private let sessionQueue = DispatchQueue(label: "com.miliaxe.vj.camera")
     private var timer: Timer?
+    private var orientationObserver: NSObjectProtocol?
 
     override init() {
         super.init()
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        orientationObserver = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.isRecording, !self.landscapeLocked else { return }
+            self.updateRotationFromDevice()
+        }
+    }
+
+    deinit {
+        if let obs = orientationObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    func toggleLandscapeLock() {
+        guard !isRecording else { return }
+        landscapeLocked.toggle()
+        if landscapeLocked {
+            currentVideoAngle = 0
+        } else {
+            updateRotationFromDevice()
+        }
+        applyRotationAngle(currentVideoAngle)
+    }
+
+    private func updateRotationFromDevice() {
+        let angle: CGFloat
+        switch UIDevice.current.orientation {
+        case .landscapeLeft:
+            angle = 0
+        case .landscapeRight:
+            angle = 180
+        case .portraitUpsideDown:
+            angle = 270
+        case .portrait:
+            angle = 90
+        default:
+            return
+        }
+        currentVideoAngle = angle
+        applyRotationAngle(angle)
+    }
+
+    private func applyRotationAngle(_ angle: CGFloat) {
+        sessionQueue.async {
+            if let connection = self.movieOutput.connection(with: .video),
+               connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+        }
     }
 
     func prepare() {
@@ -121,6 +178,10 @@ final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
 
     private func startRecording() {
         guard session.isRunning, !movieOutput.isRecording else { return }
+        if let connection = movieOutput.connection(with: .video),
+           connection.isVideoRotationAngleSupported(currentVideoAngle) {
+            connection.videoRotationAngle = currentVideoAngle
+        }
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("vj_pending", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -168,10 +229,28 @@ extension CameraRecorder: AVCaptureFileOutputRecordingDelegate {
 
 struct CameraPreviewLayerView: UIViewRepresentable {
     let session: AVCaptureSession
+    var videoAngle: CGFloat = 90
 
     final class PreviewUIView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if let scene = window?.windowScene,
+               let connection = previewLayer.connection {
+                let angle: CGFloat
+                switch scene.interfaceOrientation {
+                case .landscapeRight: angle = 0
+                case .landscapeLeft: angle = 180
+                case .portraitUpsideDown: angle = 270
+                default: angle = 90
+                }
+                if connection.isVideoRotationAngleSupported(angle) {
+                    connection.videoRotationAngle = angle
+                }
+            }
+        }
     }
 
     func makeUIView(context: Context) -> PreviewUIView {
@@ -184,5 +263,9 @@ struct CameraPreviewLayerView: UIViewRepresentable {
 
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
         uiView.previewLayer.session = session
+        if let connection = uiView.previewLayer.connection,
+           connection.isVideoRotationAngleSupported(videoAngle) {
+            connection.videoRotationAngle = videoAngle
+        }
     }
 }

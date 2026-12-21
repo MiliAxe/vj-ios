@@ -127,7 +127,12 @@ struct EntryDetailView: View {
             VideoPlayer(player: player)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .liquidGlassCard(cornerRadius: 20)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
+                        .allowsHitTesting(false)
+                }
+                .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
         } else if let errorMessage {
             Text(errorMessage)
                 .font(.caption)

@@ -25,7 +25,7 @@ struct RecordView: View {
                     description: Text("Allow camera and microphone access in iOS Settings to record entries.")
                 )
             } else {
-                CameraPreviewLayerView(session: recorder.session)
+                CameraPreviewLayerView(session: recorder.session, videoAngle: recorder.currentVideoAngle)
                     .ignoresSafeArea()
             }
 
@@ -81,7 +81,7 @@ struct RecordView: View {
             uploadComposerSheet
         }
         .sheet(isPresented: $showQueueSheet) {
-            queueSheet
+            UploadQueueSheet(uploadQueue: appState.uploadQueue, client: appState.apiClient)
         }
     }
 
@@ -100,6 +100,20 @@ struct RecordView: View {
             .liquidGlassCapsule()
 
             Spacer()
+
+            Button {
+                recorder.toggleLandscapeLock()
+            } label: {
+                Label(
+                    recorder.landscapeLocked ? "16:9" : "Auto",
+                    systemImage: recorder.landscapeLocked ? "rectangle.fill" : "rotate.right"
+                )
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+            .liquidGlassCapsule(tint: recorder.landscapeLocked ? GlassPalette.cyanDeck : nil)
+            .disabled(recorder.isRecording)
 
             Button {
                 appState.retroOverlayEnabled.toggle()
@@ -222,13 +236,21 @@ struct RecordView: View {
         }
     }
 
-    private var queueSheet: some View {
+    }
+}
+
+private struct UploadQueueSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var uploadQueue: UploadQueue
+    let client: VJAPIClient
+
+    var body: some View {
         NavigationStack {
             List {
-                if appState.uploadQueue.items.isEmpty {
+                if uploadQueue.items.isEmpty {
                     ContentUnavailableView("Queue Empty", systemImage: "checkmark.circle")
                 } else {
-                    ForEach(appState.uploadQueue.items) { item in
+                    ForEach(uploadQueue.items) { item in
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title.isEmpty ? item.filename : item.title)
@@ -252,7 +274,7 @@ struct RecordView: View {
                                 Image(systemName: "checkmark.circle.fill").foregroundStyle(GlassPalette.phosphorGreen)
                             case .failed:
                                 Button("Retry") {
-                                    appState.uploadQueue.retry(itemID: item.id, using: appState.apiClient)
+                                    uploadQueue.retry(itemID: item.id, using: client)
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
@@ -261,8 +283,8 @@ struct RecordView: View {
                     }
                     .onDelete { offsets in
                         for idx in offsets {
-                            let id = appState.uploadQueue.items[idx].id
-                            appState.uploadQueue.remove(itemID: id)
+                            let id = uploadQueue.items[idx].id
+                            uploadQueue.remove(itemID: id)
                         }
                     }
                 }
@@ -270,10 +292,10 @@ struct RecordView: View {
             .navigationTitle("Upload Queue")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Clear Done") { appState.uploadQueue.clearCompleted() }
+                    Button("Clear Done") { uploadQueue.clearCompleted() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showQueueSheet = false }
+                    Button("Done") { dismiss() }
                 }
             }
         }

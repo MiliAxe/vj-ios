@@ -20,10 +20,17 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(calendarMode.rawValue, forKey: "vj_calendar_mode") }
     }
     @Published var retroOverlayEnabled: Bool {
-        didSet { UserDefaults.standard.set(retroOverlayEnabled, forKey: "vj_retro_overlay") }
+        didSet {
+            UserDefaults.standard.set(retroOverlayEnabled, forKey: "vj_retro_overlay")
+            VJSharedStore.setRetroOSD(retroOverlayEnabled)
+            syncWidgetSnapshot()
+        }
     }
     @Published var overlayStyle: RetroOverlayStyle {
-        didSet { UserDefaults.standard.set(overlayStyle.rawValue, forKey: "vj_overlay_style") }
+        didSet {
+            UserDefaults.standard.set(overlayStyle.rawValue, forKey: "vj_overlay_style")
+            syncWidgetSnapshot()
+        }
     }
     @Published var statsMonths: Int {
         didSet { UserDefaults.standard.set(statsMonths, forKey: "vj_stats_months") }
@@ -39,6 +46,9 @@ final class AppState: ObservableObject {
     @Published var isConnected = false
     @Published var isLoading = false
     @Published var lastError: String?
+    @Published var requestedTab: VJTab?
+    @Published var requestedEntryID: String?
+    @Published var requestedRandom = false
 
     let uploadQueue = UploadQueue()
     private var queueCancellable: AnyCancellable?
@@ -112,6 +122,12 @@ final class AppState: ObservableObject {
             self.profiles = try await p
             self.entries = try await e
             self.stats = try await s
+            syncWidgetSnapshot()
+            if let first = self.entries.first, first.hasThumb,
+               let data = try? await client.fetchThumbnailData(id: first.id) {
+                VJSharedStore.saveThumbData(data, filename: "latest_thumb.jpg")
+                syncWidgetSnapshot()
+            }
         } catch is CancellationError {
             return
         } catch let urlError as URLError where urlError.code == .cancelled {
@@ -134,5 +150,101 @@ final class AppState: ObservableObject {
     func enqueueUpload(url: URL, title: String, tags: String, profile: String, note: String) {
         let item = UploadItem(fileURL: url, title: title, tags: tags, profile: profile, note: note)
         uploadQueue.enqueue(item, using: apiClient)
+        syncWidgetSnapshot()
+    }
+
+    func syncFromSharedStore() {
+        let sharedOSD = VJSharedStore.getRetroOSD()
+        if sharedOSD != retroOverlayEnabled {
+            retroOverlayEnabled = sharedOSD
+        }
+        if let link = VJAppGroup.defaults.string(forKey: "vj_pending_deeplink") {
+            VJAppGroup.defaults.removeObject(forKey: "vj_pending_deeplink")
+            if let url = URL(string: link) {
+                handleDeepLink(url)
+            }
+        }
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme == "vj" else { return }
+        switch url.host {
+        case "record":
+            requestedTab = .record
+        case "sync":
+            Task { await refreshAll() }
+        case "random":
+            requestedTab = .timeline
+            requestedRandom = true
+        case "timeline":
+            requestedTab = .timeline
+        case "entry":
+            let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if !id.isEmpty {
+                requestedTab = .timeline
+                requestedEntryID = id
+            }
+        case "pair":
+            _ = applyPairingPayload(url.absoluteString)
+        default:
+            break
+        }
+    }
+
+    func syncWidgetSnapshot() {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd"
+        let todayKey = fmt.string(from: Date())
+
+        var dailyMap: [String: Int] = [:]
+        if let daily = stats?.daily {
+            for item in daily {
+                dailyMap[item.date] = item.count
+            }
+        }
+
+        let topProfs = (stats?.byProfile ?? []).prefix(4).map {
+            VJProfileSnapshot(name: $0.profile, count: $0.count, sizeBytes: $0.sizeBytes)
+        }
+
+        let latest = entries.first.map {
+            VJEntrySnapshot(
+                id: $0.id,
+                title: $0.title,
+                timestamp: $0.timestamp,
+                profile: $0.profile,
+                sizeBytes: $0.sizeBytes,
+                isEncrypted: $0.isEncrypted
+            )
+        }
+        let randomPick = entries.randomElement().map {
+            VJEntrySnapshot(
+                id: $0.id,
+                title: $0.title,
+                timestamp: $0.timestamp,
+                profile: $0.profile,
+                sizeBytes: $0.sizeBytes,
+                isEncrypted: $0.isEncrypted
+            )
+        }
+
+        let snap = VJWidgetSnapshot(
+            totalEntries: stats?.totalEntries ?? entries.count,
+            totalBytes: stats?.totalBytes ?? entries.reduce(0) { $0 + $1.sizeBytes },
+            currentStreak: stats?.currentStreak ?? 0,
+            longestStreak: stats?.longestStreak ?? 0,
+            recordedToday: (dailyMap[todayKey] ?? 0) > 0,
+            dailyCounts: dailyMap,
+            topProfiles: topProfs,
+            latestEntry: latest,
+            randomEntry: randomPick,
+            activeUploads: uploadQueue.items.filter { $0.status == .queued || $0.status == .uploading }.count,
+            activeEncodes: entries.filter(\.isEncoding).count,
+            retroOverlayEnabled: retroOverlayEnabled,
+            overlayStyleRaw: overlayStyle.rawValue,
+            updatedAt: Date()
+        )
+        VJSharedStore.save(snap)
     }
 }

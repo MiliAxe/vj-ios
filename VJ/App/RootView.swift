@@ -37,10 +37,33 @@ struct RootView: View {
     }
 
     var body: some View {
-        if isPad {
-            iPadLayout
-        } else {
-            iPhoneLayout
+        Group {
+            if isPad {
+                iPadLayout
+            } else {
+                iPhoneLayout
+            }
+        }
+        .onChange(of: appState.requestedTab) { _, tab in
+            guard let tab else { return }
+            selectedTab = tab
+            appState.requestedTab = nil
+        }
+        .onChange(of: appState.requestedEntryID) { _, id in
+            guard let id else { return }
+            if let match = appState.entries.first(where: { $0.id == id }) {
+                selectedTab = .timeline
+                selectedEntry = match
+            }
+            appState.requestedEntryID = nil
+        }
+        .onChange(of: appState.requestedRandom) { _, flag in
+            guard flag else { return }
+            if let pick = appState.entries.randomElement() {
+                selectedTab = .timeline
+                selectedEntry = pick
+            }
+            appState.requestedRandom = false
         }
     }
 

@@ -24,12 +24,14 @@ targets:
         excludes:
           - "**/*.md"
           - "Resources/Info.plist"
+          - "Resources/VJ.entitlements"
     settings:
       base:
         PRODUCT_NAME: vj
         PRODUCT_BUNDLE_IDENTIFIER: com.miliaxe.vj
         INFOPLIST_FILE: VJ/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: VJ/Resources/VJ.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -38,6 +40,9 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         DEVELOPMENT_TEAM: ""
         SWIFT_STRICT_CONCURRENCY: minimal
+    dependencies:
+      - target: VJWidgets
+        embed: true
     frameworks:
       - sdk: AVFoundation.framework
       - sdk: AVKit.framework
@@ -45,3 +50,32 @@ targets:
       - sdk: Security.framework
       - sdk: PhotosUI.framework
       - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+
+  VJWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: VJWidgets
+        excludes:
+          - "Info.plist"
+          - "VJWidgets.entitlements"
+      - path: VJ/Shared/SharedSnapshot.swift
+    settings:
+      base:
+        PRODUCT_NAME: VJWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.miliaxe.vj.widgets
+        INFOPLIST_FILE: VJWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: VJWidgets/VJWidgets.entitlements
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        DEVELOPMENT_TEAM: ""
+        SWIFT_STRICT_CONCURRENCY: minimal
+    frameworks:
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+      - sdk: AppIntents.framework

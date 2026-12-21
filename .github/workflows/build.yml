@@ -40,6 +40,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Verify Info.plist keys
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/vj.app"
+          plutil -p "$APP_PATH/Info.plist" | grep -E "NSCamera|NSMicrophone|NSPhotoLibrary|NSLocalNetwork|UILaunchScreen|NSAppTransportSecurity"
+
       - name: Package unsigned IPA
         run: |
           APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/vj.app"

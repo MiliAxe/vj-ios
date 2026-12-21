@@ -120,6 +120,7 @@ final class CameraRecorder: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     private func startRecording() {
+        guard session.isRunning, !movieOutput.isRecording else { return }
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("vj_pending", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

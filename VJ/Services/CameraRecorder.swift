@@ -1,0 +1,177 @@
+import AVFoundation
+import Foundation
+import SwiftUI
+
+final class CameraRecorder: NSObject, ObservableObject {
+    @Published var isRunning = false
+    @Published var isRecording = false
+    @Published var elapsedSeconds: Int = 0
+    @Published var usingFrontCamera = true
+    @Published var audioLevel: Float = 0.0
+    @Published var lastRecordedURL: URL?
+    @Published var permissionDenied = false
+
+    let session = AVCaptureSession()
+    private let movieOutput = AVCaptureMovieFileOutput()
+    private let sessionQueue = DispatchQueue(label: "com.miliaxe.vj.camera")
+    private var timer: Timer?
+
+    override init() {
+        super.init()
+    }
+
+    func prepare() {
+        let videoStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        let audioStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+
+        if videoStatus == .denied || audioStatus == .denied {
+            DispatchQueue.main.async { self.permissionDenied = true }
+            return
+        }
+
+        Task {
+            let vOK = videoStatus == .authorized || await AVCaptureDevice.requestAccess(for: .video)
+            let aOK = audioStatus == .authorized || await AVCaptureDevice.requestAccess(for: .audio)
+            guard vOK && aOK else {
+                await MainActor.run { self.permissionDenied = true }
+                return
+            }
+            self.configureSession()
+        }
+    }
+
+    private func configureSession() {
+        sessionQueue.async {
+            guard !self.session.isRunning else { return }
+            self.session.beginConfiguration()
+            self.session.sessionPreset = .hd1280x720
+
+            self.session.inputs.forEach { self.session.removeInput($0) }
+            self.session.outputs.forEach { self.session.removeOutput($0) }
+
+            let position: AVCaptureDevice.Position = self.usingFrontCamera ? .front : .back
+            if let videoDevice = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
+               let videoInput = try? AVCaptureDeviceInput(device: videoDevice),
+               self.session.canAddInput(videoInput) {
+                self.session.addInput(videoInput)
+            }
+
+            if let audioDevice = AVCaptureDevice.default(for: .audio),
+               let audioInput = try? AVCaptureDeviceInput(device: audioDevice),
+               self.session.canAddInput(audioInput) {
+                self.session.addInput(audioInput)
+            }
+
+            if self.session.canAddOutput(self.movieOutput) {
+                self.session.addOutput(self.movieOutput)
+            }
+
+            self.session.commitConfiguration()
+            self.session.startRunning()
+            DispatchQueue.main.async { self.isRunning = true }
+        }
+    }
+
+    func stopSession() {
+        sessionQueue.async {
+            if self.session.isRunning {
+                self.session.stopRunning()
+                DispatchQueue.main.async { self.isRunning = false }
+            }
+        }
+    }
+
+    func flipCamera() {
+        guard !isRecording else { return }
+        usingFrontCamera.toggle()
+        sessionQueue.async {
+            self.session.beginConfiguration()
+            for input in self.session.inputs {
+                if let devInput = input as? AVCaptureDeviceInput, devInput.device.hasMediaType(.video) {
+                    self.session.removeInput(devInput)
+                }
+            }
+            let pos: AVCaptureDevice.Position = self.usingFrontCamera ? .front : .back
+            if let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos),
+               let input = try? AVCaptureDeviceInput(device: dev),
+               self.session.canAddInput(input) {
+                self.session.addInput(input)
+            }
+            self.session.commitConfiguration()
+        }
+    }
+
+    func toggleRecording() {
+        if isRecording {
+            stopRecording()
+        } else {
+            startRecording()
+        }
+    }
+
+    private func startRecording() {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("vj_pending", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let url = dir.appendingPathComponent("vj_\(formatter.string(from: Date())).mov")
+        movieOutput.startRecording(to: url, recordingDelegate: self)
+
+        elapsedSeconds = 0
+        isRecording = true
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.elapsedSeconds += 1
+            self.audioLevel = Float.random(in: 0.25...0.95)
+        }
+    }
+
+    private func stopRecording() {
+        timer?.invalidate()
+        timer = nil
+        audioLevel = 0
+        if movieOutput.isRecording {
+            movieOutput.stopRecording()
+        }
+    }
+}
+
+extension CameraRecorder: AVCaptureFileOutputRecordingDelegate {
+    func fileOutput(
+        _ output: AVCaptureFileOutput,
+        didFinishRecordingTo outputFileURL: URL,
+        from connections: [AVCaptureConnection],
+        error: Error?
+    ) {
+        DispatchQueue.main.async {
+            self.isRecording = false
+            if error == nil {
+                self.lastRecordedURL = outputFileURL
+            }
+        }
+    }
+}
+
+struct CameraPreviewLayerView: UIViewRepresentable {
+    let session: AVCaptureSession
+
+    final class PreviewUIView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+
+    func makeUIView(context: Context) -> PreviewUIView {
+        let v = PreviewUIView()
+        v.backgroundColor = .black
+        v.previewLayer.session = session
+        v.previewLayer.videoGravity = .resizeAspectFill
+        return v
+    }
+
+    func updateUIView(_ uiView: PreviewUIView, context: Context) {
+        uiView.previewLayer.session = session
+    }
+}

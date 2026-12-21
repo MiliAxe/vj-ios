@@ -78,6 +78,54 @@ struct SettingsView: View {
                             Text(style.label).tag(style)
                         }
                     }
+
+                    Button {
+                        applyAppIcon(for: appState.overlayStyle)
+                    } label: {
+                        Label("Match App Icon to Theme", systemImage: "app.badge.checkmark")
+                    }
+                }
+
+                Section("App Icon") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(RetroOverlayStyle.allCases) { style in
+                                Button {
+                                    appState.overlayStyle = style
+                                    applyAppIcon(for: style)
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(Color(red: 0.05, green: 0.06, blue: 0.08))
+                                            .frame(width: 58, height: 58)
+                                            .overlay {
+                                                Text("vj")
+                                                    .font(.system(size: 24, weight: .bold, design: .monospaced))
+                                                    .foregroundStyle(GlassPalette.color(for: style))
+                                            }
+                                            .overlay(alignment: .topTrailing) {
+                                                Circle()
+                                                    .fill(GlassPalette.recRed)
+                                                    .frame(width: 7, height: 7)
+                                                    .padding(8)
+                                            }
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                    .strokeBorder(
+                                                        appState.overlayStyle == style ? GlassPalette.color(for: style) : .white.opacity(0.15),
+                                                        lineWidth: appState.overlayStyle == style ? 2 : 0.75
+                                                    )
+                                            }
+                                        Text(style.label.components(separatedBy: " ").last ?? style.label)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
                 }
 
                 Section("About") {
@@ -106,6 +154,17 @@ struct SettingsView: View {
                         Button("Cancel") { showScanner = false }
                     }
                 }
+            }
+        }
+    }
+
+    private func applyAppIcon(for style: RetroOverlayStyle) {
+        guard UIApplication.shared.supportsAlternateIcons else { return }
+        let targetName = style.alternateIconName
+        guard UIApplication.shared.alternateIconName != targetName else { return }
+        UIApplication.shared.setAlternateIconName(targetName) { error in
+            if let error {
+                print("Failed to set alternate icon: \(error.localizedDescription)")
             }
         }
     }

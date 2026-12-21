@@ -161,6 +161,16 @@ enum RetroOverlayStyle: String, CaseIterable, Identifiable {
         case .cyan: return "Cyan Deck"
         }
     }
+
+    var alternateIconName: String? {
+        switch self {
+        case .vhsYellow: return nil
+        case .camcorderWhite: return "AppIcon-White"
+        case .green: return "AppIcon-Green"
+        case .amber: return "AppIcon-Amber"
+        case .cyan: return "AppIcon-Cyan"
+        }
+    }
 }
 
 enum CalendarDisplayMode: String, CaseIterable, Identifiable {

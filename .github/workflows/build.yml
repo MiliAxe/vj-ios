@@ -100,7 +100,9 @@ jobs:
           REPO_NAME="${REPO#*/}"
           PAGES_URL="https://${OWNER}.github.io/${REPO_NAME}"
           SOURCE_URL="${PAGES_URL}/source.json"
+          ICON_URL="${PAGES_URL}/icon.png"
           DOWNLOAD_URL="https://github.com/${REPO}/releases/download/latest/vj-unsigned.ipa"
+          cp VJ/Resources/Assets.xcassets/AppIcon.appiconset/icon.png pages/icon.png
 
           cat > pages/source.json <<EOF
           {
@@ -109,6 +111,7 @@ jobs:
             "description": "Official sideload repository for vj-ios (AltStore, SideStore, ESign, Feather, FlareStore).",
             "identifier": "com.miliaxe.vj.source",
             "sourceURL": "${SOURCE_URL}",
+            "iconURL": "${ICON_URL}",
             "website": "https://github.com/${REPO}",
             "tintColor": "#FACC47",
             "apps": [
@@ -118,6 +121,7 @@ jobs:
                 "developerName": "${OWNER}",
                 "subtitle": "Ultra-compressed video journal",
                 "localizedDescription": "Native SwiftUI companion for vj-rs with Liquid Glass UI, live retro OSD camera capture, auto-import background encoding, streaming playback, Markdown notes, stats, and GPG unlock.",
+                "iconURL": "${ICON_URL}",
                 "tintColor": "#FACC47",
                 "category": "lifestyle",
                 "versions": [

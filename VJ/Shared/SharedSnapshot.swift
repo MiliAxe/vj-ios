@@ -5,9 +5,8 @@ import WidgetKit
 #endif
 
 enum VJAppGroup {
-    static let provisionedGroups: [String] = {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let raw = try? Data(contentsOf: url),
+    private static func readProvisionedGroups(from mobileprovisionURL: URL) -> [String] {
+        guard let raw = try? Data(contentsOf: mobileprovisionURL),
               let startRange = raw.range(of: Data("<plist".utf8)),
               let endRange = raw.range(of: Data("</plist>".utf8), in: startRange.lowerBound..<raw.endIndex) else {
             return []
@@ -19,6 +18,24 @@ enum VJAppGroup {
             return []
         }
         return groups
+    }
+
+    static let provisionedGroups: [String] = {
+        var found: [String] = []
+        if let ownURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
+            found.append(contentsOf: readProvisionedGroups(from: ownURL))
+        }
+        // Inside an app extension (VJ.app/PlugIns/VJWidgets.appex), also inspect parent VJ.app's profile
+        if Bundle.main.bundleURL.pathExtension == "appex" {
+            let parentAppURL = Bundle.main.bundleURL
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+            let parentProfile = parentAppURL.appendingPathComponent("embedded.mobileprovision")
+            for g in readProvisionedGroups(from: parentProfile) where !found.contains(g) {
+                found.append(g)
+            }
+        }
+        return found
     }()
 
     static let id: String = {

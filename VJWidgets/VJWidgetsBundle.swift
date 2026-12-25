@@ -104,9 +104,13 @@ struct StreakQuickRecordView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text(entry.snapshot.recordedToday ? "Recorded today" : "Not recorded yet")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            Text(
+                entry.snapshot.totalEntries > 0
+                    ? (entry.snapshot.recordedToday ? "Recorded today" : "Not recorded yet")
+                    : (VJAppGroup.isSharedContainerAvailable ? "Open vj to sync" : "No group: \(VJAppGroup.id.suffix(10))")
+            )
+            .font(.caption2)
+            .foregroundStyle(.secondary)
 
             Spacer(minLength: 0)
 

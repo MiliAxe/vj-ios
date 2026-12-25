@@ -61,6 +61,7 @@ final class AppState: ObservableObject {
     let localLibrary = LocalLibraryStore()
     private var queueCancellable: AnyCancellable?
     private var libraryCancellable: AnyCancellable?
+    private var encodingPollTask: Task<Void, Never>?
 
     var apiClient: VJAPIClient {
         VJAPIClient(baseURL: serverURL, token: apiToken, gpgPassphrase: gpgPassphrase)
@@ -156,6 +157,7 @@ final class AppState: ObservableObject {
 
             localLibrary.enforceCacheLimit(maxBytes: cacheLimit.maxBytes)
             syncWidgetSnapshot()
+            scheduleEncodingPollIfNeeded()
 
             if let first = self.entries.first, first.hasThumb {
                 if let cached = localLibrary.loadLocalThumb(for: first.id) {
@@ -290,6 +292,27 @@ final class AppState: ObservableObject {
 
         if isConfigured {
             Task { await refreshAll() }
+        }
+    }
+
+    private func scheduleEncodingPollIfNeeded() {
+        let hasActiveEncode = entries.contains { $0.isEncoding }
+        guard hasActiveEncode, isConnected else {
+            encodingPollTask?.cancel()
+            encodingPollTask = nil
+            return
+        }
+        guard encodingPollTask == nil else { return }
+        encodingPollTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { break }
+                if !self.entries.contains(where: \.isEncoding) || !self.isConnected {
+                    break
+                }
+                await self.refreshAll()
+            }
+            self?.encodingPollTask = nil
         }
     }
 

@@ -6,7 +6,6 @@ struct RecordView: View {
     @StateObject private var recorder = CameraRecorder()
 
     @State private var showUploadSheet = false
-    @State private var showQueueSheet = false
     @State private var pendingURL: URL?
     @State private var clipTitle = ""
     @State private var clipTags = ""
@@ -95,9 +94,6 @@ struct RecordView: View {
         .sheet(isPresented: $showUploadSheet) {
             uploadComposerSheet
         }
-        .sheet(isPresented: $showQueueSheet) {
-            UploadQueueSheet(uploadQueue: appState.uploadQueue, client: appState.apiClient)
-        }
     }
 
     private var topBar: some View {
@@ -140,16 +136,17 @@ struct RecordView: View {
             }
             .liquidGlassCapsule(tint: appState.retroOverlayEnabled ? GlassPalette.vhsYellow : nil)
 
-            Button {
-                showQueueSheet = true
-            } label: {
-                let count = appState.uploadQueue.items.filter { $0.status != .completed }.count
-                Label("\(count)", systemImage: "arrow.up.circle")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+            if appState.localLibrary.pendingSyncCount > 0 {
+                Button {
+                    Task { await appState.refreshAll() }
+                } label: {
+                    Label("\(appState.localLibrary.pendingSyncCount)", systemImage: "icloud.and.arrow.up")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                }
+                .liquidGlassCapsule(tint: GlassPalette.cyanDeck)
             }
-            .liquidGlassCapsule()
         }
         .foregroundStyle(.white)
     }
@@ -251,69 +248,6 @@ struct RecordView: View {
                         showUploadSheet = false
                     }
                     .bold()
-                }
-            }
-        }
-    }
-}
-
-private struct UploadQueueSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject var uploadQueue: UploadQueue
-    let client: VJAPIClient
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if uploadQueue.items.isEmpty {
-                    ContentUnavailableView("Queue Empty", systemImage: "checkmark.circle")
-                } else {
-                    ForEach(uploadQueue.items) { item in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title.isEmpty ? item.filename : item.title)
-                                    .font(.headline)
-                                Text("\(item.profile) • \(ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                if let err = item.errorMessage {
-                                    Text(err)
-                                        .font(.caption2)
-                                        .foregroundStyle(.red)
-                                }
-                            }
-                            Spacer()
-                            switch item.status {
-                            case .queued:
-                                Image(systemName: "clock").foregroundStyle(.secondary)
-                            case .uploading:
-                                ProgressView()
-                            case .completed:
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(GlassPalette.phosphorGreen)
-                            case .failed:
-                                Button("Retry") {
-                                    uploadQueue.retry(itemID: item.id, using: client)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                            }
-                        }
-                    }
-                    .onDelete { offsets in
-                        for idx in offsets {
-                            let id = uploadQueue.items[idx].id
-                            uploadQueue.remove(itemID: id)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Upload Queue")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Clear Done") { uploadQueue.clearCompleted() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
                 }
             }
         }

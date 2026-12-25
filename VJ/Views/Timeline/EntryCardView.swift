@@ -86,7 +86,7 @@ struct EntryCardView: View {
         }
         .padding(12)
         .liquidGlassCard(cornerRadius: 20, interactive: true)
-        .task(id: entry.id) {
+        .task(id: "\(entry.id)-\(entry.hasThumb)") {
             guard entry.hasThumb, thumbData == nil else { return }
             if let local = appState.localLibrary.loadLocalThumb(for: entry.id) {
                 thumbData = local

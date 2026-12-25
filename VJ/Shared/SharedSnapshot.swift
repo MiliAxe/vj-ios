@@ -5,7 +5,29 @@ import WidgetKit
 #endif
 
 enum VJAppGroup {
-    static let id = "group.com.miliaxe.vj"
+    static let id: String = {
+        // 1. AltStore / SideStore injects the exact re-signed App Group(s) into Info.plist
+        if let groups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
+           let first = groups.first, !first.isEmpty {
+            return first
+        }
+        // 2. Derive from the active (possibly re-signed) bundle identifier
+        if var bid = Bundle.main.bundleIdentifier, !bid.isEmpty {
+            if bid.hasSuffix(".widgets") {
+                bid = String(bid.dropLast(".widgets".count))
+            }
+            let derived = "group.\(bid)"
+            if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: derived) != nil {
+                return derived
+            }
+        }
+        // 3. Fallback to default App Group
+        return "group.com.miliaxe.vj"
+    }()
+
+    static var isSharedContainerAvailable: Bool {
+        containerURL != nil
+    }
 
     static var defaults: UserDefaults {
         UserDefaults(suiteName: id) ?? .standard
@@ -72,10 +94,15 @@ struct VJWidgetSnapshot: Codable {
 enum VJSharedStore {
     private static let snapshotKey = "vj_widget_snapshot_v1"
     private static let osdKey = "vj_shared_retro_osd"
+    private static let snapshotFilename = "vj_widget_snapshot_v1.json"
 
     static func save(_ snapshot: VJWidgetSnapshot) {
         if let data = try? JSONEncoder().encode(snapshot) {
             VJAppGroup.defaults.set(data, forKey: snapshotKey)
+            VJAppGroup.defaults.synchronize()
+            if let fileURL = VJAppGroup.containerURL?.appendingPathComponent(snapshotFilename) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
         }
         VJAppGroup.defaults.set(snapshot.retroOverlayEnabled, forKey: osdKey)
         #if canImport(WidgetKit)
@@ -87,11 +114,17 @@ enum VJSharedStore {
     }
 
     static func load() -> VJWidgetSnapshot {
-        guard let data = VJAppGroup.defaults.data(forKey: snapshotKey),
-              let snap = try? JSONDecoder().decode(VJWidgetSnapshot.self, from: data) else {
-            return .empty
+        // Prefer atomic JSON file in shared App Group container (most reliable across processes)
+        if let fileURL = VJAppGroup.containerURL?.appendingPathComponent(snapshotFilename),
+           let data = try? Data(contentsOf: fileURL),
+           let snap = try? JSONDecoder().decode(VJWidgetSnapshot.self, from: data) {
+            return snap
         }
-        return snap
+        if let data = VJAppGroup.defaults.data(forKey: snapshotKey),
+           let snap = try? JSONDecoder().decode(VJWidgetSnapshot.self, from: data) {
+            return snap
+        }
+        return .empty
     }
 
     static func setRetroOSD(_ enabled: Bool) {

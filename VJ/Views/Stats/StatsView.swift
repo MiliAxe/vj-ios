@@ -28,9 +28,11 @@ struct StatsView: View {
                     .padding()
                 }
                 .refreshable {
-                    await Task { @MainActor in
+                    let work = Task { @MainActor in
                         await appState.refreshAll()
-                    }.value
+                    }
+                    try? await Task.sleep(for: .milliseconds(400))
+                    await work.value
                 }
             } else {
                 ContentUnavailableView(

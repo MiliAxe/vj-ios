@@ -45,35 +45,46 @@ struct TimelineView: View {
                     description: Text(appState.lastError ?? "Record your first clip or pull to refresh.")
                 )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        statusHeader
-                        if !allTags.isEmpty {
-                            tagFilterBar
+                List {
+                    statusHeader
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+
+                    if !allTags.isEmpty {
+                        tagFilterBar
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 6, trailing: 16))
+                    }
+
+                    ForEach(filteredEntries) { entry in
+                        Button {
+                            selectedEntry = entry
+                        } label: {
+                            EntryCardView(entry: entry)
                         }
-                        ForEach(filteredEntries) { entry in
-                            Button {
-                                selectedEntry = entry
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                Task { await appState.deleteEntry(id: entry.id) }
                             } label: {
-                                EntryCardView(entry: entry)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button(role: .destructive) {
-                                    Task { await appState.deleteEntry(id: entry.id) }
-                                } label: {
-                                    Label("Delete Entry", systemImage: "trash")
-                                }
+                                Label("Delete Entry", systemImage: "trash")
                             }
                         }
                     }
-                    .padding(.horizontal)
-                    .padding(.vertical, 8)
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
                 .refreshable {
-                    await Task { @MainActor in
+                    let work = Task { @MainActor in
                         await appState.refreshAll()
-                    }.value
+                    }
+                    try? await Task.sleep(for: .milliseconds(400))
+                    await work.value
                 }
             }
         }

@@ -134,6 +134,16 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Widgets") {
+                    LabeledContent("App Group", value: VJAppGroup.id)
+                    LabeledContent("Shared Container", value: VJAppGroup.isSharedContainerAvailable ? "Active" : "Unavailable")
+                    Button {
+                        appState.syncWidgetSnapshot()
+                    } label: {
+                        Label("Sync Widgets Now", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+
                 Section("About") {
                     LabeledContent("App", value: "vj for iOS & iPadOS")
                     LabeledContent("Version", value: "0.2.0")

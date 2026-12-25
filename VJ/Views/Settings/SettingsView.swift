@@ -166,6 +166,9 @@ struct SettingsView: View {
                 Section("Widgets") {
                     LabeledContent("App Group", value: VJAppGroup.id)
                     LabeledContent("Shared Container", value: VJAppGroup.isSharedContainerAvailable ? "Active" : "Unavailable")
+                    if !VJAppGroup.provisionedGroups.isEmpty {
+                        LabeledContent("Profile Groups", value: VJAppGroup.provisionedGroups.joined(separator: ", "))
+                    }
                     Button {
                         appState.syncWidgetSnapshot()
                     } label: {

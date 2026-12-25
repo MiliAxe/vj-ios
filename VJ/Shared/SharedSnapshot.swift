@@ -5,24 +5,60 @@ import WidgetKit
 #endif
 
 enum VJAppGroup {
-    static let id: String = {
-        // 1. AltStore / SideStore injects the exact re-signed App Group(s) into Info.plist
-        if let groups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
-           let first = groups.first, !first.isEmpty {
-            return first
+    static let provisionedGroups: [String] = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let raw = try? Data(contentsOf: url),
+              let startRange = raw.range(of: Data("<plist".utf8)),
+              let endRange = raw.range(of: Data("</plist>".utf8), in: startRange.lowerBound..<raw.endIndex) else {
+            return []
         }
-        // 2. Derive from the active (possibly re-signed) bundle identifier
-        if var bid = Bundle.main.bundleIdentifier, !bid.isEmpty {
+        let plistData = raw.subdata(in: startRange.lowerBound..<endRange.upperBound)
+        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let groups = entitlements["com.apple.security.application-groups"] as? [String] else {
+            return []
+        }
+        return groups
+    }()
+
+    static let id: String = {
+        var candidates: [String] = []
+
+        // 1. AltStore / SideStore injected groups
+        if let alt = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] {
+            candidates.append(contentsOf: alt)
+        }
+
+        // 2. Exact & wildcard groups from embedded.mobileprovision (FlareStore / ESign / Feather / Xcode)
+        let baseBundleID: String = {
+            var bid = Bundle.main.bundleIdentifier ?? "com.miliaxe.vj"
             if bid.hasSuffix(".widgets") {
                 bid = String(bid.dropLast(".widgets".count))
             }
-            let derived = "group.\(bid)"
-            if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: derived) != nil {
-                return derived
+            return bid
+        }()
+
+        for g in provisionedGroups {
+            if g.contains("*") {
+                let prefix = g.replacingOccurrences(of: "*", with: "")
+                candidates.append(prefix + "vj")
+                candidates.append(prefix + baseBundleID)
+            } else {
+                candidates.append(g)
             }
         }
-        // 3. Fallback to default App Group
-        return "group.com.miliaxe.vj"
+
+        // 3. Derived from active bundle ID & default
+        candidates.append("group.\(baseBundleID)")
+        candidates.append("group.com.miliaxe.vj")
+
+        // Pick the first candidate whose shared container actually exists on-device
+        for cand in candidates where !cand.isEmpty {
+            if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: cand) != nil {
+                return cand
+            }
+        }
+        return candidates.first ?? "group.com.miliaxe.vj"
     }()
 
     static var isSharedContainerAvailable: Bool {

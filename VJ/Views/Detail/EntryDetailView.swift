@@ -33,6 +33,21 @@ struct EntryDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    let isPinned = appState.localLibrary.record(for: entry.id)?.pinnedOffline == true
+                    Button {
+                        Task {
+                            if isPinned {
+                                appState.localLibrary.removeLocalVideo(id: entry.id)
+                            } else {
+                                await appState.pinEntryOffline(id: entry.id)
+                            }
+                        }
+                    } label: {
+                        Label(
+                            isPinned ? "Unpin & Evict Video" : "Keep Offline",
+                            systemImage: isPinned ? "pin.slash" : "pin.fill"
+                        )
+                    }
                     Button {
                         editTitle = entry.title
                         editTags = entry.tags.joined(separator: ", ")
@@ -68,7 +83,7 @@ struct EntryDetailView: View {
         .sheet(isPresented: $showNoteEditor) {
             NoteEditorSheet(noteText: $noteText) { updated in
                 Task {
-                    try? await appState.apiClient.updateNote(id: entry.id, content: updated)
+                    await appState.saveNote(id: entry.id, content: updated)
                 }
             }
         }
@@ -89,14 +104,10 @@ struct EntryDetailView: View {
                                 .split(separator: ",")
                                 .map { $0.trimmingCharacters(in: .whitespaces) }
                                 .filter { !$0.isEmpty }
+                            entry.title = editTitle
+                            entry.tags = tags
                             Task {
-                                if let updated = try? await appState.apiClient.updateMeta(
-                                    id: entry.id,
-                                    title: editTitle,
-                                    tags: tags
-                                ) {
-                                    entry = updated
-                                }
+                                await appState.saveMeta(id: entry.id, title: editTitle, tags: tags)
                                 showMetaEditor = false
                             }
                         }
@@ -214,13 +225,35 @@ struct EntryDetailView: View {
     }
 
     private func loadDetail() async {
+        appState.localLibrary.touchAccessed(id: entry.id)
+
+        // 1. Load cached local note & local video immediately (works 100% offline)
+        if let rec = appState.localLibrary.record(for: entry.id) {
+            noteText = rec.note
+        }
+        let localVideo = appState.localLibrary.videoURL(for: entry.id)
+        if FileManager.default.fileExists(atPath: localVideo.path) {
+            player = AVPlayer(url: localVideo)
+        }
+
+        // 2. Refresh from server when connected (and stream if video isn't cached locally)
+        guard appState.isConfigured else {
+            if player == nil {
+                errorMessage = "Video not cached locally. Connect to `vj serve` to stream."
+            }
+            return
+        }
+
         do {
             let detail = try await appState.apiClient.entryDetail(id: entry.id)
             entry = detail.entry
-            noteText = detail.note
+            if appState.localLibrary.record(for: entry.id)?.pendingNoteDirty != true {
+                noteText = detail.note
+                appState.localLibrary.updateLocalNote(id: entry.id, content: detail.note, markDirty: false)
+            }
             isLocked = detail.locked
 
-            if !detail.locked, let url = appState.apiClient.videoStreamURL(for: entry.id) {
+            if player == nil, !detail.locked, let url = appState.apiClient.videoStreamURL(for: entry.id) {
                 var headers: [String: String] = [:]
                 if !appState.gpgPassphrase.isEmpty {
                     headers["X-VJ-Passphrase"] = appState.gpgPassphrase
@@ -229,7 +262,9 @@ struct EntryDetailView: View {
                 player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
             }
         } catch {
-            errorMessage = error.localizedDescription
+            if player == nil {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

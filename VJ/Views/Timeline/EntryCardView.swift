@@ -50,6 +50,22 @@ struct EntryCardView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+
+                    if let rec = appState.localLibrary.record(for: entry.id) {
+                        if rec.syncState == .pendingUpload {
+                            Image(systemName: "icloud.and.arrow.up")
+                                .font(.caption2)
+                                .foregroundStyle(GlassPalette.cyanDeck)
+                        } else if rec.pinnedOffline {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2)
+                                .foregroundStyle(GlassPalette.vhsYellow)
+                        } else if appState.localLibrary.hasLocalVideo(for: entry.id) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
 
                 if !entry.tags.isEmpty {
@@ -72,7 +88,14 @@ struct EntryCardView: View {
         .liquidGlassCard(cornerRadius: 20, interactive: true)
         .task(id: entry.id) {
             guard entry.hasThumb, thumbData == nil else { return }
-            thumbData = try? await appState.apiClient.fetchThumbnailData(id: entry.id)
+            if let local = appState.localLibrary.loadLocalThumb(for: entry.id) {
+                thumbData = local
+                return
+            }
+            if let remote = try? await appState.apiClient.fetchThumbnailData(id: entry.id) {
+                appState.localLibrary.saveLocalThumb(remote, for: entry.id)
+                thumbData = remote
+            }
         }
     }
 

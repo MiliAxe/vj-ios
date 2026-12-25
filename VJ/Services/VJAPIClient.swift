@@ -135,6 +135,54 @@ final class VJAPIClient: Sendable {
         return data
     }
 
+    func downloadVideo(id: String, to destination: URL) async throws {
+        guard let url = videoStreamURL(for: id) else { throw VJAPIError.invalidURL }
+        let req = authorizedRequest(url: url)
+        let (tmpURL, resp) = try await session.download(for: req)
+        try validate(resp)
+        try? FileManager.default.removeItem(at: destination)
+        try FileManager.default.moveItem(at: tmpURL, to: destination)
+    }
+
+    func uploadInboxFile(
+        fileURL: URL,
+        title: String,
+        tags: String,
+        profile: String,
+        note: String
+    ) async throws {
+        guard let url = makeURL(path: "/api/inbox") else { throw VJAPIError.invalidURL }
+        let boundary = "VJBoundary-\(UUID().uuidString)"
+        var body = Data()
+
+        func appendField(name: String, value: String) {
+            guard !value.isEmpty else { return }
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
+            body.append("\(value)\r\n".data(using: .utf8)!)
+        }
+
+        appendField(name: "title", value: title)
+        appendField(name: "tags", value: tags)
+        appendField(name: "profile", value: profile)
+        appendField(name: "note", value: note)
+
+        let fileData = try Data(contentsOf: fileURL)
+        let filename = fileURL.lastPathComponent
+        let mime = filename.lowercased().hasSuffix(".mp4") ? "video/mp4" : "video/quicktime"
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mime)\r\n\r\n".data(using: .utf8)!)
+        body.append(fileData)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        var req = authorizedRequest(url: url, method: "POST")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+
+        let (_, resp) = try await session.upload(for: req, from: body)
+        try validate(resp)
+    }
+
     private func fetchJSON<T: Decodable>(path: String, query: [URLQueryItem] = []) async throws -> T {
         guard let url = makeURL(path: path, query: query) else { throw VJAPIError.invalidURL }
         let req = authorizedRequest(url: url)

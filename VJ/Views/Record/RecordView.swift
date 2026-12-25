@@ -47,6 +47,17 @@ struct RecordView: View {
 
             VStack {
                 topBar
+                if appState.isCompressing {
+                    HStack(spacing: 8) {
+                        ProgressView().tint(.white)
+                        Text("Compressing HEVC…")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .liquidGlassCapsule(tint: GlassPalette.vhsYellow)
+                }
                 Spacer()
                 bottomControls
             }
@@ -207,7 +218,7 @@ struct RecordView: View {
                         .frame(minHeight: 110)
                 }
             }
-            .navigationTitle("Send to Inbox")
+            .navigationTitle("Save Entry")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -220,19 +231,24 @@ struct RecordView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Upload") {
+                    Button(appState.isConnected ? "Save & Sync" : "Save Offline") {
                         if let url = pendingURL {
-                            appState.enqueueUpload(
-                                url: url,
-                                title: clipTitle,
-                                tags: clipTags,
-                                profile: selectedProfile,
-                                note: clipNote
-                            )
+                            let t = clipTitle
+                            let tg = clipTags
+                            let prof = selectedProfile
+                            let nt = clipNote
+                            Task {
+                                await appState.saveRecordedClipLocally(
+                                    rawURL: url,
+                                    title: t,
+                                    tags: tg,
+                                    profile: prof,
+                                    note: nt
+                                )
+                            }
                         }
                         pendingURL = nil
                         showUploadSheet = false
-                        showQueueSheet = true
                     }
                     .bold()
                 }

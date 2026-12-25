@@ -38,6 +38,12 @@ final class AppState: ObservableObject {
     @Published var appearanceMode: AppearanceMode {
         didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "vj_appearance_mode") }
     }
+    @Published var cacheLimit: CacheLimitOption {
+        didSet {
+            UserDefaults.standard.set(cacheLimit.rawValue, forKey: "vj_cache_limit")
+            localLibrary.enforceCacheLimit(maxBytes: cacheLimit.maxBytes)
+        }
+    }
 
     @Published var health: ServerHealth?
     @Published var profiles: [VJProfile] = []
@@ -45,13 +51,16 @@ final class AppState: ObservableObject {
     @Published var stats: VJStats?
     @Published var isConnected = false
     @Published var isLoading = false
+    @Published var isCompressing = false
     @Published var lastError: String?
     @Published var requestedTab: VJTab?
     @Published var requestedEntryID: String?
     @Published var requestedRandom = false
 
     let uploadQueue = UploadQueue()
+    let localLibrary = LocalLibraryStore()
     private var queueCancellable: AnyCancellable?
+    private var libraryCancellable: AnyCancellable?
 
     var apiClient: VJAPIClient {
         VJAPIClient(baseURL: serverURL, token: apiToken, gpgPassphrase: gpgPassphrase)
@@ -75,8 +84,16 @@ final class AppState: ObservableObject {
         self.statsMonths = m > 0 ? m : 6
         let appRaw = UserDefaults.standard.string(forKey: "vj_appearance_mode") ?? "system"
         self.appearanceMode = AppearanceMode(rawValue: appRaw) ?? .system
+        let capRaw = UserDefaults.standard.object(forKey: "vj_cache_limit") as? Int ?? 2
+        self.cacheLimit = CacheLimitOption(rawValue: capRaw) ?? .twoGB
+
+        self.entries = localLibrary.entries
+        self.stats = localLibrary.computeOfflineStats(months: statsMonths, calendar: calendarMode.rawValue)
 
         self.queueCancellable = uploadQueue.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        self.libraryCancellable = localLibrary.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
     }
@@ -103,8 +120,15 @@ final class AppState: ObservableObject {
     }
 
     func refreshAll() async {
+        // Always keep offline mirror & stats fresh even when server isn't configured or unreachable
+        entries = localLibrary.entries
+        if stats == nil {
+            stats = localLibrary.computeOfflineStats(months: statsMonths, calendar: calendarMode.rawValue)
+        }
+
         guard isConfigured else {
             isConnected = false
+            syncWidgetSnapshot()
             return
         }
         isLoading = true
@@ -116,17 +140,32 @@ final class AppState: ObservableObject {
             let h = try await client.health()
             self.health = h
             self.isConnected = true
+
+            // 1. Push any offline-recorded entries & dirty note/meta edits
+            await pushPendingLocalChanges(using: client)
+
+            // 2. Pull remote profiles, entries, and stats
             async let p = client.profiles()
             async let e = client.entries()
             async let s = client.stats(months: statsMonths)
             self.profiles = try await p
-            self.entries = try await e
+            let remoteEntries = try await e
+            localLibrary.mergeRemoteEntries(remoteEntries)
+            self.entries = localLibrary.entries
             self.stats = try await s
+
+            localLibrary.enforceCacheLimit(maxBytes: cacheLimit.maxBytes)
             syncWidgetSnapshot()
-            if let first = self.entries.first, first.hasThumb,
-               let data = try? await client.fetchThumbnailData(id: first.id) {
-                VJSharedStore.saveThumbData(data, filename: "latest_thumb.jpg")
-                syncWidgetSnapshot()
+
+            if let first = self.entries.first, first.hasThumb {
+                if let cached = localLibrary.loadLocalThumb(for: first.id) {
+                    VJSharedStore.saveThumbData(cached, filename: "latest_thumb.jpg")
+                    syncWidgetSnapshot()
+                } else if let data = try? await client.fetchThumbnailData(id: first.id) {
+                    localLibrary.saveLocalThumb(data, for: first.id)
+                    VJSharedStore.saveThumbData(data, filename: "latest_thumb.jpg")
+                    syncWidgetSnapshot()
+                }
             }
         } catch is CancellationError {
             return
@@ -135,16 +174,165 @@ final class AppState: ObservableObject {
         } catch {
             self.isConnected = false
             self.lastError = error.localizedDescription
+            self.entries = localLibrary.entries
+            self.stats = localLibrary.computeOfflineStats(months: statsMonths, calendar: calendarMode.rawValue)
+            syncWidgetSnapshot()
+        }
+    }
+
+    private func pushPendingLocalChanges(using client: VJAPIClient) async {
+        let pendingUploads = localLibrary.records.filter { $0.syncState == .pendingUpload }
+        for rec in pendingUploads {
+            let fileURL = localLibrary.videoURL(for: rec.id)
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
+            do {
+                try await client.uploadInboxFile(
+                    fileURL: fileURL,
+                    title: rec.entry.title,
+                    tags: rec.entry.tags.joined(separator: ","),
+                    profile: rec.entry.profile,
+                    note: rec.note
+                )
+                localLibrary.markUploaded(localID: rec.id)
+            } catch {
+                // Keep queued for next sync
+            }
+        }
+
+        let dirtyUpdates = localLibrary.records.filter { $0.syncState == .pendingUpdate }
+        for rec in dirtyUpdates {
+            var ok = true
+            if rec.pendingNoteDirty {
+                if (try? await client.updateNote(id: rec.id, content: rec.note)) == nil {
+                    ok = false
+                }
+            }
+            if rec.pendingMetaDirty {
+                if (try? await client.updateMeta(id: rec.id, title: rec.entry.title, tags: rec.entry.tags)) == nil {
+                    ok = false
+                }
+            }
+            if ok {
+                localLibrary.clearDirtyFlags(id: rec.id)
+            }
+        }
+    }
+
+    func saveRecordedClipLocally(
+        rawURL: URL,
+        title: String,
+        tags: String,
+        profile: String,
+        note: String
+    ) async {
+        isCompressing = true
+        defer { isCompressing = false }
+
+        let now = Date()
+        let idFmt = DateFormatter()
+        idFmt.locale = Locale(identifier: "en_US_POSIX")
+        idFmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let entryID = idFmt.string(from: now)
+
+        let isoFmt = DateFormatter()
+        isoFmt.locale = Locale(identifier: "en_US_POSIX")
+        isoFmt.dateFormat = "yyyy-MM-dd"
+        let isoDate = isoFmt.string(from: now)
+
+        let outURL = localLibrary.videoURL(for: entryID)
+        var resStr = "640x480"
+        var fpsVal = 15
+
+        do {
+            let info = try await HEVCCompressor.compress(inputURL: rawURL, outputURL: outURL, profileName: profile)
+            resStr = "\(info.width)x\(info.height)"
+            fpsVal = info.fps
+            try? FileManager.default.removeItem(at: rawURL)
+        } catch {
+            // Fallback: copy raw clip if HEVC compression fails on an exotic import
+            try? FileManager.default.removeItem(at: outURL)
+            try? FileManager.default.moveItem(at: rawURL, to: outURL)
+        }
+
+        let sizeBytes = UInt64((try? FileManager.default.attributesOfItem(atPath: outURL.path)[.size] as? Int64) ?? 0)
+        var hasThumb = false
+        if let thumbData = await HEVCCompressor.generateThumbnail(for: outURL) {
+            localLibrary.saveLocalThumb(thumbData, for: entryID)
+            VJSharedStore.saveThumbData(thumbData, filename: "latest_thumb.jpg")
+            hasThumb = true
+        }
+
+        let parsedTags = tags
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let finalTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Entry \(entryID)"
+            : title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        localLibrary.addOfflineEntry(
+            id: entryID,
+            title: finalTitle,
+            calendar: calendarMode.rawValue,
+            isoDate: isoDate,
+            profile: profile,
+            resolution: resStr,
+            fps: fpsVal,
+            tags: parsedTags,
+            note: note,
+            sizeBytes: sizeBytes,
+            hasThumb: hasThumb
+        )
+
+        entries = localLibrary.entries
+        stats = localLibrary.computeOfflineStats(months: statsMonths, calendar: calendarMode.rawValue)
+        syncWidgetSnapshot()
+
+        if isConfigured {
+            Task { await refreshAll() }
+        }
+    }
+
+    func pinEntryOffline(id: String) async {
+        guard !localLibrary.hasLocalVideo(for: id) else {
+            localLibrary.setPinned(id: id, pinned: true)
+            return
+        }
+        do {
+            try await apiClient.downloadVideo(id: id, to: localLibrary.videoURL(for: id))
+            localLibrary.setPinned(id: id, pinned: true)
+            localLibrary.enforceCacheLimit(maxBytes: cacheLimit.maxBytes)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func saveNote(id: String, content: String) async {
+        localLibrary.updateLocalNote(id: id, content: content, markDirty: true)
+        guard isConfigured else { return }
+        if (try? await apiClient.updateNote(id: id, content: content)) != nil {
+            localLibrary.clearDirtyFlags(id: id)
+        }
+    }
+
+    func saveMeta(id: String, title: String, tags: [String]) async {
+        localLibrary.updateLocalMeta(id: id, title: title, tags: tags, markDirty: true)
+        entries = localLibrary.entries
+        guard isConfigured else { return }
+        if (try? await apiClient.updateMeta(id: id, title: title, tags: tags)) != nil {
+            localLibrary.clearDirtyFlags(id: id)
         }
     }
 
     func deleteEntry(id: String) async {
-        do {
-            try await apiClient.deleteEntry(id: id)
-            entries.removeAll { $0.id == id }
-        } catch {
-            lastError = error.localizedDescription
+        let isLocalOnly = localLibrary.record(for: id)?.syncState == .pendingUpload
+        if !isLocalOnly && isConfigured {
+            try? await apiClient.deleteEntry(id: id)
         }
+        localLibrary.removeRecord(id: id)
+        entries = localLibrary.entries
+        stats = localLibrary.computeOfflineStats(months: statsMonths, calendar: calendarMode.rawValue)
+        syncWidgetSnapshot()
     }
 
     func enqueueUpload(url: URL, title: String, tags: String, profile: String, note: String) {

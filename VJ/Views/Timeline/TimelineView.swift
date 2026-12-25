@@ -32,18 +32,19 @@ struct TimelineView: View {
         ZStack {
             VJAmbientBackground()
 
-            if !appState.isConfigured {
+            if appState.entries.isEmpty && !appState.isLoading {
                 ContentUnavailableView {
-                    Label("Connect to vj", systemImage: "qrcode.viewfinder")
+                    Label(
+                        appState.isConfigured ? "No Entries Yet" : "Local Journal Ready",
+                        systemImage: appState.isConfigured ? "video.slash" : "film.stack"
+                    )
                 } description: {
-                    Text("Run `vj serve` on your computer and scan the QR code in Settings to browse, stream, and upload entries.")
+                    Text(
+                        appState.isConfigured
+                            ? (appState.lastError ?? "Record your first clip or pull to refresh.")
+                            : "Record offline right now with Hardware HEVC, or connect to `vj serve` in Settings to sync."
+                    )
                 }
-            } else if appState.entries.isEmpty && !appState.isLoading {
-                ContentUnavailableView(
-                    "No Entries Yet",
-                    systemImage: "video.slash",
-                    description: Text(appState.lastError ?? "Record your first clip or pull to refresh.")
-                )
             } else {
                 List {
                     statusHeader
@@ -69,6 +70,21 @@ struct TimelineView: View {
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         .contextMenu {
+                            let isPinned = appState.localLibrary.record(for: entry.id)?.pinnedOffline == true
+                            Button {
+                                Task {
+                                    if isPinned {
+                                        appState.localLibrary.removeLocalVideo(id: entry.id)
+                                    } else {
+                                        await appState.pinEntryOffline(id: entry.id)
+                                    }
+                                }
+                            } label: {
+                                Label(
+                                    isPinned ? "Unpin & Evict Video" : "Keep Offline",
+                                    systemImage: isPinned ? "pin.slash" : "pin.fill"
+                                )
+                            }
                             Button(role: .destructive) {
                                 Task { await appState.deleteEntry(id: entry.id) }
                             } label: {
@@ -117,10 +133,15 @@ struct TimelineView: View {
         HStack {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(appState.isConnected ? GlassPalette.phosphorGreen : GlassPalette.recRed)
+                    .fill(appState.isConnected ? GlassPalette.phosphorGreen : GlassPalette.amberCRT)
                     .frame(width: 8, height: 8)
-                Text(appState.isConnected ? "Connected" : "Offline")
+                Text(appState.isConnected ? "Synced" : "Offline Library")
                     .font(.caption.weight(.semibold))
+            }
+            if appState.localLibrary.pendingSyncCount > 0 {
+                Text("• \(appState.localLibrary.pendingSyncCount) pending")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(GlassPalette.cyanDeck)
             }
             Spacer()
             Text("\(filteredEntries.count) entries")

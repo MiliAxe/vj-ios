@@ -134,6 +134,35 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Offline Library & Cache") {
+                    Picker("Video Cache Limit", selection: $appState.cacheLimit) {
+                        ForEach(CacheLimitOption.allCases) { opt in
+                            Text(opt.label).tag(opt)
+                        }
+                    }
+                    LabeledContent(
+                        "Local Video Cache",
+                        value: ByteCountFormatter.string(
+                            fromByteCount: Int64(appState.localLibrary.localVideoStorageBytes()),
+                            countStyle: .file
+                        )
+                    )
+                    LabeledContent(
+                        "Pending Sync",
+                        value: "\(appState.localLibrary.pendingSyncCount) items"
+                    )
+                    Button {
+                        Task { await appState.refreshAll() }
+                    } label: {
+                        Label("Sync Library Now", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    Button(role: .destructive) {
+                        appState.localLibrary.clearSyncedVideoCache()
+                    } label: {
+                        Label("Clear Synced Video Cache", systemImage: "trash")
+                    }
+                }
+
                 Section("Widgets") {
                     LabeledContent("App Group", value: VJAppGroup.id)
                     LabeledContent("Shared Container", value: VJAppGroup.isSharedContainerAvailable ? "Active" : "Unavailable")

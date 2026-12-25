@@ -153,7 +153,8 @@ enum HEVCCompressor {
 
             group.enter()
             let vQueue = DispatchQueue(label: "com.miliaxe.vj.hevc.video")
-            var lastVideoPTS = CMTime.negativeInfinity
+            final class PTSBox: @unchecked Sendable { var value = CMTime.negativeInfinity }
+            let lastVideoPTS = PTSBox()
             videoWriterInput.requestMediaDataWhenReady(on: vQueue) {
                 while videoWriterInput.isReadyForMoreMediaData {
                     guard let sample = videoReaderOutput.copyNextSampleBuffer() else {
@@ -162,9 +163,9 @@ enum HEVCCompressor {
                         return
                     }
                     let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-                    if !lastVideoPTS.isValid || lastVideoPTS == .negativeInfinity || (pts - lastVideoPTS) >= minFrameInterval {
+                    if !lastVideoPTS.value.isValid || lastVideoPTS.value == .negativeInfinity || (pts - lastVideoPTS.value) >= minFrameInterval {
                         if videoWriterInput.append(sample) {
-                            lastVideoPTS = pts
+                            lastVideoPTS.value = pts
                         }
                     }
                 }
